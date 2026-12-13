@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <!-- Keep the emblem within the adaptive icon's central safe area. -->
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.92" android:scaleY="0.92">
+        <path android:pathData="M153,359 A146,146 0,1 1,359 359"
+            android:fillColor="@android:color/transparent" android:strokeColor="#B3395264"
+            android:strokeWidth="30" android:strokeLineCap="round" />
+        <path android:pathData="M153,359 A146,146 0,1 1,396 214"
+            android:fillColor="@android:color/transparent" android:strokeWidth="30" android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="110" android:startY="359"
+                    android:endX="402" android:endY="110"
+                    android:startColor="#429BFF" android:endColor="#82F1DB" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M238,190 L274,190 L333,364 Q336,374 325,374 L187,374 Q176,374 179,364 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="256" android:startY="374"
+                    android:endX="256" android:endY="190"
+                    android:startColor="#D9F8FF" android:endColor="#FFFFFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M256,207 L256,227 M256,247 L256,277 M256,302 L256,345"
+            android:fillColor="@android:color/transparent" android:strokeColor="#183248"
+            android:strokeWidth="9" android:strokeLineCap="round" />
+    </group>
+</vector>
