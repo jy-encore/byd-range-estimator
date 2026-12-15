@@ -18,7 +18,8 @@ public class IntervalTest {
             if (interval > 1) {
                 feed(model, interval - 1);
                 check(model.history().isEmpty(), "must wait for selected threshold");
-                model.breakContinuity();
+                model = new RangeEstimator();
+                model.setIntervalPoints(interval);
             }
             feed(model, interval);
             check(model.history().size() == 1, "one block at " + interval);

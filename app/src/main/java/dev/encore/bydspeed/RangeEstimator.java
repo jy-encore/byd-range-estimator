@@ -12,12 +12,14 @@ public final class RangeEstimator {
     private long previousTime=-1;
     private double previousSoc,previousTrip,anchorSoc,anchorTrip;
     private boolean anchored;
+    private double carryKm, carryPoints;
+    private double confirmedKm, confirmedPoints;
     private double candidateSoc=Double.NaN;
     private int candidateCount;
     private int intervalPoints=5;
     public void setIntervalPoints(int points){
         if(points<1||points>10)throw new IllegalArgumentException("Interval must be 1–10");
-        if(intervalPoints!=points){intervalPoints=points;breakContinuity();reason="学习区间已调整，重新积累";}
+        if(intervalPoints!=points){intervalPoints=points;discardPartial();reason="学习区间已调整，重新积累";}
     }
     public int intervalPoints(){return intervalPoints;}
     public String reason="等待连续采样";
@@ -27,8 +29,24 @@ public final class RangeEstimator {
         while(blocks.size()>40)blocks.remove(0);
     }
     public List<Block> history(){return new ArrayList<>(blocks);}
-    public void clearHistory(){blocks.clear();breakContinuity();reason="等待连续采样";}
-    public void breakContinuity(){previousTime=-1;anchored=false;candidateSoc=Double.NaN;candidateCount=0;}
+    public void clearHistory(){blocks.clear();discardPartial();reason="等待连续采样";}
+    public void restorePartial(double km, double points, int interval) {
+        if (interval == intervalPoints && points > 0 && points < interval && Double.isFinite(km)
+                && km / points >= 0.05 && km / points <= 30) {
+            confirmedKm = carryKm = km;
+            confirmedPoints = carryPoints = points;
+        }
+    }
+    public double confirmedKm() { return confirmedKm; }
+    public double confirmedPoints() { return confirmedPoints; }
+    private void discardPartial() {
+        confirmedKm = confirmedPoints = 0;
+        breakContinuity();
+    }
+    public void breakContinuity(){
+        carryKm = confirmedKm;
+        carryPoints = confirmedPoints;
+        previousTime=-1;anchored=false;candidateSoc=Double.NaN;candidateCount=0;}
     private void anchor(double soc,double trip){anchorSoc=soc;anchorTrip=trip;anchored=true;candidateSoc=Double.NaN;candidateCount=0;}
     public boolean sample(long time,double soc,double trip){
         if(!Double.isFinite(soc)||!Double.isFinite(trip)||soc<0||soc>100||trip<0){breakContinuity();reason="车辆数据无效";return false;}
@@ -38,14 +56,30 @@ public final class RangeEstimator {
         boolean reset=distance<0||distance>dt/3600000.0*250+0.15;
         boolean jump=change>0.05||change< -1.1;
         previousTime=time;previousTrip=trip;previousSoc=soc;
-        if(gap||reset||jump){anchor(soc,trip);reason=gap?"采样中断，重新积累":reset?"里程变化异常，重新积累":change>0?"电量上升，重新积累":"电量跳变，重新积累";return false;}
+        if(gap||reset||jump){carryKm=confirmedKm;carryPoints=confirmedPoints;anchor(soc,trip);reason=gap?"采样中断，重新积累":reset?"里程变化异常，重新积累":change>0?"电量上升，重新积累":"电量跳变，重新积累";return false;}
         if(!anchored)anchor(soc,trip);
-        double points=anchorSoc-soc;
-        if(points<intervalPoints){reason="积累电量下降区间";candidateCount=0;candidateSoc=Double.NaN;return false;}
-        // Confirm the endpoint for three cycles to avoid learning from a one-frame SOC glitch.
-        if(!Double.isFinite(candidateSoc)||Math.abs(candidateSoc-soc)>0.05){candidateSoc=soc;candidateCount=1;return false;}
+        double points = carryPoints + anchorSoc - soc;
+        double km = carryKm + trip - anchorTrip;
+        reason="积累电量下降区间";
+        if (points <= carryPoints) {
+            candidateCount=0;
+            candidateSoc=Double.NaN;
+            return false;
+        }
+        // Only stable readings may be carried into a different trip.
+        if(!Double.isFinite(candidateSoc)||Math.abs(candidateSoc-soc)>0.05){
+            candidateSoc=soc;candidateCount=1;return false;
+        }
         if(++candidateCount<3)return false;
-        double km=trip-anchorTrip,efficiency=km/points;
+        double efficiency=km/points;
+        if (points < intervalPoints) {
+            if (efficiency >= 0.05 && efficiency <= 30) {
+                confirmedKm = km;
+                confirmedPoints = points;
+            }
+            return false;
+        }
+        carryKm = carryPoints = confirmedKm = confirmedPoints = 0;
         if(km>=0&&efficiency>=0.05&&efficiency<=30){
             blocks.add(new Block(km,points));while(blocks.size()>40)blocks.remove(0);
             anchor(soc,trip);reason="已更新实测效率";return true;
@@ -61,5 +95,5 @@ public final class RangeEstimator {
     }
     public double estimate(double soc,double reserve){double e=efficiency();return Double.isFinite(e)&&Double.isFinite(soc)&&soc>=0&&soc<=100&&reserve>=0&&reserve<=100?Math.max(0,soc-reserve)*e:Double.NaN;}
     public double learnedPoints(){double n=0;for(Block b:blocks)n+=b.points;return n;}
-    public double progress(){return anchored?Math.max(0,anchorSoc-previousSoc):0;}
+    public double progress(){return carryPoints + (anchored ? Math.max(0,anchorSoc-previousSoc) : 0);}
 }

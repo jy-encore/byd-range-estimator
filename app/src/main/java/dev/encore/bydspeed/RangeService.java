@@ -12,6 +12,8 @@ public final class RangeService extends Service {
  private final IBinder binder=new LocalBinder();
  private final RangeEstimator model=new RangeEstimator();
  private final TripConsumption consumption=new TripConsumption();
+ private final DistanceForecast forecast = new DistanceForecast();
+ private double savedKm, savedPoints;
  private SessionLog log;
  private volatile DiagnosticRunner runner;
  private volatile boolean active;
@@ -20,7 +22,7 @@ public final class RangeService extends Service {
  private double soc=Double.NaN,trip=Double.NaN,range=Double.NaN;
  private String status="未连接",error="";
  private RangeOverlay overlay;private boolean uiVisible,overlayRequested;
- private double shown=Double.NaN;private long shownAt;private int shownReserve=-1;
+ private double shown=Double.NaN;
  private final Runnable overlayTick=new Runnable(){public void run(){updateDisplay();updateOverlay();main.postDelayed(this,1000);}};
  public final class LocalBinder extends Binder{public RangeService get(){return RangeService.this;}}
  public static final class Snapshot{
@@ -30,7 +32,10 @@ public final class RangeService extends Service {
  public IBinder onBind(Intent i){return binder;}
  private SharedPreferences prefs(){return getSharedPreferences("range",MODE_PRIVATE);}
  public void onCreate(){super.onCreate();
-  applyLearningSettings();
+  model.setIntervalPoints(configuredInterval());
+  model.restorePartial(prefs().getFloat("partialKm",0), prefs().getFloat("partialPoints",0),
+          prefs().getInt("partialInterval",0));
+  savedKm=model.confirmedKm();savedPoints=model.confirmedPoints();
   try{JSONArray a=new JSONArray(prefs().getString("history","[]"));for(int i=0;i<a.length();i++){JSONObject b=a.getJSONObject(i);model.restore(b.getDouble("km"),b.getDouble("points"));}}catch(Exception e){error="历史数据无法读取："+e.getMessage();}
   try{log=new SessionLog(getFilesDir());write("APP_START Android="+Build.VERSION.RELEASE+" model="+Build.MODEL);}catch(Exception e){error="日志初始化失败："+e.getMessage();}
   getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("sampling","续航采样",NotificationManager.IMPORTANCE_LOW));
@@ -69,23 +74,42 @@ public final class RangeService extends Service {
    boolean learned=model.sample(time,soc,trip);consumption.sample(time,soc,trip);
    if(Double.isFinite(soc)&&Double.isFinite(trip)){lastSample=now;status="正在采样";error="";}
    else{lastSample=-1;status="车辆数据不可用";error=e.optString("socError")+" "+e.optString("tripError");}
-   if(learned)saveHistory();
-   write("ESTIMATE soc="+soc+" trip="+trip+" rawKm="+model.estimate(soc,reserve())+" kmPerPoint="+model.efficiency()+" blocks="+model.history().size()+" reason="+model.reason);
+   double theoretical=model.estimate(soc,reserve());
+   forecast.accept(time,soc,trip,reserve(),theoretical);
+   updateDisplay();
+   if(learned || savedPoints!=model.confirmedPoints() || Math.abs(savedKm-model.confirmedKm())>=0.099)
+       saveHistory();
+   write("ESTIMATE soc="+soc+" trip="+trip+" rawKm="+forecast.value()+" theoreticalKm="+theoretical+" shownKm="+shown+" interval="+model.intervalPoints()+" reserve="+reserve()+" kmPerPoint="+model.efficiency()+" blocks="+model.history().size()+" reason="+model.reason);
   }catch(Exception e){model.breakContinuity();consumption.breakContinuity();clear();status="数据解析失败";error=e.toString();write(error);}
  }
- private void saveHistory(){try{JSONArray a=new JSONArray();for(RangeEstimator.Block b:model.history()){JSONObject o=new JSONObject();o.put("km",b.km);o.put("points",b.points);a.put(o);}prefs().edit().putString("history",a.toString()).apply();}catch(Exception e){error="保存学习结果失败："+e;}}
- private void clear(){lastFrame=-1;lastSample=-1;soc=trip=range=Double.NaN;}
+ private void saveHistory(){try{JSONArray a=new JSONArray();for(RangeEstimator.Block b:model.history()){JSONObject o=new JSONObject();o.put("km",b.km);o.put("points",b.points);a.put(o);}savedKm=model.confirmedKm();savedPoints=model.confirmedPoints();
+  prefs().edit().putString("history",a.toString())
+      .putFloat("partialKm",(float)savedKm).putFloat("partialPoints",(float)savedPoints)
+      .putInt("partialInterval",model.intervalPoints()).apply();}catch(Exception e){error="保存学习结果失败："+e;}}
+ private void clear(){forecast.disconnect();shown=Double.NaN;lastFrame=-1;lastSample=-1;soc=trip=range=Double.NaN;}
  public int reserve(){return prefs().getInt("reserve",5);}
- public void applyLearningSettings(){model.setIntervalPoints(Math.max(1,Math.min(10,prefs().getInt("intervalPoints",5))));}
+ private int configuredInterval(){return Math.max(1,Math.min(10,prefs().getInt("intervalPoints",5)));}
+ public void applyLearningSettings(){
+  if(model.intervalPoints()!=configuredInterval()){
+   model.setIntervalPoints(configuredInterval());
+   saveHistory();
+  }
+  if(lastSample>=0){
+   forecast.accept(lastFrame,soc,trip,reserve(),model.estimate(soc,reserve()));
+   updateDisplay();
+  }
+ }
  public Snapshot snapshot(){
   Snapshot s=new Snapshot();s.intervalPoints=model.intervalPoints();s.active=active;s.fresh=active&&lastSample>=0&&SystemClock.elapsedRealtime()-lastSample<=5000;
-  s.soc=s.fresh?soc:Double.NaN;s.trip=s.fresh?trip:Double.NaN;s.range=s.fresh?range:Double.NaN;s.reserve=reserve();s.efficiency=model.efficiency();s.estimate=s.fresh?model.estimate(soc,s.reserve):Double.NaN;
+  s.soc=s.fresh?soc:Double.NaN;s.trip=s.fresh?trip:Double.NaN;s.range=s.fresh?range:Double.NaN;s.reserve=reserve();s.efficiency=model.efficiency();s.estimate=s.fresh?forecast.value():Double.NaN;
   try{s.batteryCapacityKwh=Double.parseDouble(prefs().getString("batteryCapacityKwh","0"));}catch(NumberFormatException ignored){s.batteryCapacityKwh=0;}
   s.tripConsumption=s.fresh?consumption.consumption(s.batteryCapacityKwh):Double.NaN;
   s.displayEstimate=s.fresh?shown:Double.NaN;s.progress=model.progress();s.learnedPoints=model.learnedPoints();s.blocks=model.history().size();s.learning=model.reason;s.error=error;s.status=active&&lastSample>=0&&!s.fresh?"数据已过期":status;return s;
  }
- private void updateDisplay(){long now=SystemClock.elapsedRealtime();double raw=active&&lastSample>=0&&now-lastSample<=5000?model.estimate(soc,reserve()):Double.NaN;
-  if(!Double.isFinite(raw))shown=Double.NaN;else if(!Double.isFinite(shown)||shownReserve!=reserve()||soc<=reserve())shown=raw;else shown+=(raw-shown)*(1-Math.exp(-(now-shownAt)/60000.0));shownAt=now;shownReserve=reserve();}
+ private void updateDisplay(){
+  long now=SystemClock.elapsedRealtime();
+  shown=active&&lastSample>=0&&now-lastSample<=5000 ? forecast.display(now) : Double.NaN;
+ }
  public void setUiVisible(boolean visible,boolean showAfterLeave){uiVisible=visible;if(visible)overlayRequested=false;else if(showAfterLeave)overlayRequested=true;updateOverlay();}
  private void updateOverlay(){
   if(!active||uiVisible||!overlayRequested||!prefs().getBoolean("overlay",true)||!android.provider.Settings.canDrawOverlays(this)||getSystemService(KeyguardManager.class).isKeyguardLocked()){overlay.hide();return;}
@@ -93,7 +117,7 @@ public final class RangeService extends Service {
   try{overlay.show(display,s.reserve);}catch(RuntimeException e){error="悬浮窗显示失败："+e.getMessage();write(error);}
  }
  public void stopSampling(){active=false;++generation;if(runner!=null)runner.close();model.breakContinuity();consumption.breakContinuity();clear();shown=Double.NaN;overlayRequested=false;overlay.hide();status="已停止";write("USER_STOP");stopForeground(true);stopSelf();}
- public void resetHistory(){prefs().edit().remove("history").apply();model.clearHistory();write("HISTORY_RESET");}
+ public void resetHistory(){model.clearHistory();forecast.clear();shown=Double.NaN;saveHistory();write("HISTORY_RESET");}
  public void export(OutputStream out)throws IOException{if(log==null)throw new IOException("日志不可用");log.export(out);}
  private void write(String s){try{if(log!=null)log.append(s);}catch(IOException e){main.post(()->error="日志写入失败："+e.getMessage());}}
  public void onDestroy(){active=false;++generation;if(runner!=null)runner.close();overlay.hide();main.removeCallbacksAndMessages(null);worker.execute(()->{try{if(log!=null)log.close();}catch(IOException ignored){}});worker.shutdown();super.onDestroy();}
