@@ -5,8 +5,12 @@ import java.util.*;
 /** SOC is in percentage points; observations are continuous, non-overlapping discharge blocks. */
 public final class RangeEstimator {
     public static final class Block {
-        public final double km, points;
-        public Block(double km,double points){this.km=km;this.points=points;}
+        public final double km, points, weight;
+        public Block(double km, double points, double weight) {
+            this.km = km;
+            this.points = points;
+            this.weight = weight;
+        }
     }
     private final List<Block> blocks=new ArrayList<>();
     private long previousTime=-1;
@@ -14,6 +18,7 @@ public final class RangeEstimator {
     private boolean anchored;
     private double carryKm, carryPoints;
     private double confirmedKm, confirmedPoints;
+    private double stableTrip, stableSoc;
     private double candidateSoc=Double.NaN;
     private int candidateCount;
     private int intervalPoints=5;
@@ -23,9 +28,11 @@ public final class RangeEstimator {
     }
     public int intervalPoints(){return intervalPoints;}
     public String reason="等待连续采样";
-    public void restore(double km,double points){
+    public void restore(double km,double points){ restore(km, points, 1); }
+    public void restore(double km, double points, double weight) {
+        if (!(weight > 0 && weight <= 1)) weight = 1;
         if(Double.isFinite(km)&&Double.isFinite(points)&&points>=1&&points<=100&&km/points>=0.05&&km/points<=30)
-            blocks.add(new Block(km,points));
+            blocks.add(new Block(km,points,weight));
         while(blocks.size()>40)blocks.remove(0);
     }
     public List<Block> history(){return new ArrayList<>(blocks);}
@@ -47,7 +54,7 @@ public final class RangeEstimator {
         carryKm = confirmedKm;
         carryPoints = confirmedPoints;
         previousTime=-1;anchored=false;candidateSoc=Double.NaN;candidateCount=0;}
-    private void anchor(double soc,double trip){anchorSoc=soc;anchorTrip=trip;anchored=true;candidateSoc=Double.NaN;candidateCount=0;}
+    private void anchor(double soc,double trip){anchorSoc=stableSoc=soc;anchorTrip=stableTrip=trip;anchored=true;candidateSoc=Double.NaN;candidateCount=0;}
     public boolean sample(long time,double soc,double trip){
         if(!Double.isFinite(soc)||!Double.isFinite(trip)||soc<0||soc>100||trip<0){breakContinuity();reason="车辆数据无效";return false;}
         if(previousTime<0){anchor(soc,trip);previousTime=time;previousSoc=soc;previousTrip=trip;reason="积累电量下降区间";return false;}
@@ -71,6 +78,16 @@ public final class RangeEstimator {
             candidateSoc=soc;candidateCount=1;return false;
         }
         if(++candidateCount<3)return false;
+        // A parked discharge is a real cost but not a driving efficiency sample.
+        if (candidateCount == 3) {
+            if (trip == stableTrip) {
+                anchorSoc -= stableSoc - soc;
+                stableSoc = soc;
+                return false;
+            }
+            stableTrip = trip;
+            stableSoc = soc;
+        }
         double efficiency=km/points;
         if (points < intervalPoints) {
             if (efficiency >= 0.05 && efficiency <= 30) {
@@ -81,17 +98,27 @@ public final class RangeEstimator {
         }
         carryKm = carryPoints = confirmedKm = confirmedPoints = 0;
         if(km>=0&&efficiency>=0.05&&efficiency<=30){
-            blocks.add(new Block(km,points));while(blocks.size()>40)blocks.remove(0);
+            double baseline = efficiency();
+            boolean slowStart = trip <= 3 && efficiency < baseline * 0.65;
+            restore(km, points, slowStart ? 0.25 : 1);
             anchor(soc,trip);reason="已更新实测效率";return true;
         }
         // An all-stationary discharge must not extend forever into a future driving block.
         anchor(soc,trip);reason="区间里程不足，重新积累";return false;
     }
-    private double aggregate(int from){double km=0,points=0;for(int i=from;i<blocks.size();i++){km+=blocks.get(i).km;points+=blocks.get(i).points;}return points>0?km/points:Double.NaN;}
-    public double efficiency(){
-        if(blocks.isEmpty())return Double.NaN;
-        double recent=aggregate(Math.max(0,blocks.size()-3)),history=aggregate(0);
-        return recent*0.6+history*0.4;
+    private double aggregate(double weightLimit) {
+        double km = 0, points = 0;
+        for (int i = blocks.size() - 1; i >= 0 && weightLimit > 0; i--) {
+            Block block = blocks.get(i);
+            double w = Math.min(weightLimit, block.weight);
+            km += block.km * w;
+            points += block.points * w;
+            weightLimit -= w;
+        }
+        return points > 0 ? km / points : Double.NaN;
+    }
+    public double efficiency() {
+        return aggregate(3) * 0.6 + aggregate(40) * 0.4;
     }
     public double estimate(double soc,double reserve){double e=efficiency();return Double.isFinite(e)&&Double.isFinite(soc)&&soc>=0&&soc<=100&&reserve>=0&&reserve<=100?Math.max(0,soc-reserve)*e:Double.NaN;}
     public double learnedPoints(){double n=0;for(Block b:blocks)n+=b.points;return n;}

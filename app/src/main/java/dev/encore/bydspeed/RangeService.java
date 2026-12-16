@@ -14,6 +14,8 @@ public final class RangeService extends Service {
  private final TripConsumption consumption=new TripConsumption();
  private final DistanceForecast forecast = new DistanceForecast();
  private double savedKm, savedPoints;
+ private double savedRange = Double.NaN, savedSoc;
+ private int savedReserve;
  private SessionLog log;
  private volatile DiagnosticRunner runner;
  private volatile boolean active;
@@ -36,7 +38,8 @@ public final class RangeService extends Service {
   model.restorePartial(prefs().getFloat("partialKm",0), prefs().getFloat("partialPoints",0),
           prefs().getInt("partialInterval",0));
   savedKm=model.confirmedKm();savedPoints=model.confirmedPoints();
-  try{JSONArray a=new JSONArray(prefs().getString("history","[]"));for(int i=0;i<a.length();i++){JSONObject b=a.getJSONObject(i);model.restore(b.getDouble("km"),b.getDouble("points"));}}catch(Exception e){error="历史数据无法读取："+e.getMessage();}
+  try{JSONArray a=new JSONArray(prefs().getString("history","[]"));for(int i=0;i<a.length();i++){JSONObject b=a.getJSONObject(i);model.restore(b.getDouble("km"),b.getDouble("points"),b.optDouble("weight",1));}}catch(Exception e){error="历史数据无法读取："+e.getMessage();}
+  if(!model.history().isEmpty()) forecast.restore(prefs().getString("forecastV1",null));
   try{log=new SessionLog(getFilesDir());write("APP_START Android="+Build.VERSION.RELEASE+" model="+Build.MODEL);}catch(Exception e){error="日志初始化失败："+e.getMessage();}
   getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("sampling","续航采样",NotificationManager.IMPORTANCE_LOW));
   overlay=new RangeOverlay(this);main.post(overlayTick);
@@ -79,11 +82,20 @@ public final class RangeService extends Service {
    updateDisplay();
    if(learned || savedPoints!=model.confirmedPoints() || Math.abs(savedKm-model.confirmedKm())>=0.099)
        saveHistory();
+   else saveForecast();
    write("ESTIMATE soc="+soc+" trip="+trip+" rawKm="+forecast.value()+" theoreticalKm="+theoretical+" shownKm="+shown+" interval="+model.intervalPoints()+" reserve="+reserve()+" kmPerPoint="+model.efficiency()+" blocks="+model.history().size()+" reason="+model.reason);
   }catch(Exception e){model.breakContinuity();consumption.breakContinuity();clear();status="数据解析失败";error=e.toString();write(error);}
  }
- private void saveHistory(){try{JSONArray a=new JSONArray();for(RangeEstimator.Block b:model.history()){JSONObject o=new JSONObject();o.put("km",b.km);o.put("points",b.points);a.put(o);}savedKm=model.confirmedKm();savedPoints=model.confirmedPoints();
-  prefs().edit().putString("history",a.toString())
+ private void saveForecast(){
+  if(!Double.isFinite(forecast.value()) || !Double.isFinite(soc)) return;
+  if(savedSoc==soc && savedReserve==reserve() && Math.abs(savedRange-forecast.value())<0.099) return;
+  prefs().edit().putString("forecastV1",forecast.snapshot()).apply();
+  savedRange=forecast.value();
+  savedSoc=soc;
+  savedReserve=reserve();
+ }
+ private void saveHistory(){try{JSONArray a=new JSONArray();for(RangeEstimator.Block b:model.history()){JSONObject o=new JSONObject();o.put("km",b.km);o.put("points",b.points);o.put("weight",b.weight);a.put(o);}savedKm=model.confirmedKm();savedPoints=model.confirmedPoints();
+  prefs().edit().putString("history",a.toString()).putString("forecastV1",forecast.snapshot())
       .putFloat("partialKm",(float)savedKm).putFloat("partialPoints",(float)savedPoints)
       .putInt("partialInterval",model.intervalPoints()).apply();}catch(Exception e){error="保存学习结果失败："+e;}}
  private void clear(){forecast.disconnect();shown=Double.NaN;lastFrame=-1;lastSample=-1;soc=trip=range=Double.NaN;}
@@ -96,6 +108,7 @@ public final class RangeService extends Service {
   }
   if(lastSample>=0){
    forecast.accept(lastFrame,soc,trip,reserve(),model.estimate(soc,reserve()));
+   saveForecast();
    updateDisplay();
   }
  }
