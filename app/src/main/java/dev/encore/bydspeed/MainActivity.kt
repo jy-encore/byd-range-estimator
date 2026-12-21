@@ -42,9 +42,10 @@ class MainActivity : ComponentActivity() {
     private val tick = object : Runnable { override fun run() { refresh(); ui.postDelayed(this, 1000) } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settingsOpen = savedInstanceState?.getBoolean("settingsOpen") ?: false
         preferences = loadPreferences()
         setContent {
-            RangeTheme(preferences.theme, preferences.dynamic) {
+            RangeTheme(preferences.theme, preferences.palette) {
                 RangeDashboard(state, onStartStop = {
                     if (state.active) service?.stopSampling() else startSampling()
                     refresh()
@@ -55,11 +56,30 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("settingsOpen", settingsOpen)
+        super.onSaveInstanceState(outState)
+    }
     private fun refresh() { service?.let { state = RangeUiState.from(it.snapshot()) } }
     private fun startSampling() { try { startForegroundService(Intent(this, RangeService::class.java).setAction("open")) } catch (e: Exception) { report(e) } }
-    private fun loadPreferences() = RangePreferences(prefs.getString("host", "127.0.0.1")!!, prefs.getInt("port", 5555), prefs.getInt("reserve", 5), prefs.getBoolean("boot", true), prefs.getBoolean("overlay", true), prefs.getString("theme", "dark")!!, prefs.getBoolean("dynamic", false), prefs.getInt("intervalPoints", 5).coerceIn(1, 10), prefs.getString("batteryCapacityKwh", "")?.toDoubleOrNull() ?: 0.0)
+    private fun loadPreferences() = with(prefs) {
+        RangePreferences(
+            host = getString("host", "127.0.0.1")!!, port = getInt("port", 5555),
+            reserve = getInt("reserve", 5), boot = getBoolean("boot", true),
+            overlay = getBoolean("overlay", true), theme = getString("theme", "dark")!!,
+            palette = getString("palette", null) ?: if (getBoolean("dynamic", false)) "dynamic" else "blue",
+            intervalPoints = getInt("intervalPoints", 5).coerceIn(1, 10),
+            batteryCapacityKwh = getString("batteryCapacityKwh", "")?.toDoubleOrNull() ?: 0.0,
+            transparency = getInt("transparency", 20).coerceIn(0, 100),
+            fields = OverlayFields.valid(getInt("fields", OverlayFields.DEFAULT))
+        )
+    }
     private fun savePreferences(p: RangePreferences) {
-        prefs.edit().putString("host", p.host).putInt("port", p.port).putInt("reserve", p.reserve).putBoolean("boot", p.boot).putBoolean("overlay", p.overlay).putString("theme", p.theme).putBoolean("dynamic", p.dynamic).putInt("intervalPoints", p.intervalPoints).putString("batteryCapacityKwh", p.batteryCapacityKwh.toString()).apply()
+        prefs.edit().putString("host", p.host).putInt("port", p.port).putInt("reserve", p.reserve)
+            .putBoolean("boot", p.boot).putBoolean("overlay", p.overlay).putString("theme", p.theme)
+            .putString("palette", p.palette).remove("dynamic").putInt("intervalPoints", p.intervalPoints)
+            .putString("batteryCapacityKwh", p.batteryCapacityKwh.toString())
+            .putInt("transparency", p.transparency).putInt("fields", p.fields).apply()
         service?.applyLearningSettings()
         refresh()
         preferences = p
@@ -108,6 +128,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (!external) leaving = true }
     override fun onStart() { super.onStart(); if (!bound) bound = bindService(Intent(this, RangeService::class.java), connection, BIND_AUTO_CREATE); ui.post(tick) }
-    override fun onStop() { resumed = false; service?.setUiVisible(false, leaving && !external); ui.removeCallbacks(tick); super.onStop() }
+    override fun onStop() { resumed = false; service?.setUiVisible(false, leaving && !external && !isChangingConfigurations); ui.removeCallbacks(tick); super.onStop() }
     override fun onDestroy() { ui.removeCallbacksAndMessages(null); if (bound) unbindService(connection); service = null; exports.shutdown(); super.onDestroy() }
 }

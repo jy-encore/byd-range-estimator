@@ -126,8 +126,7 @@ public final class RangeService extends Service {
  public void setUiVisible(boolean visible,boolean showAfterLeave){uiVisible=visible;if(visible)overlayRequested=false;else if(showAfterLeave)overlayRequested=true;updateOverlay();}
  private void updateOverlay(){
   if(!active||uiVisible||!overlayRequested||!prefs().getBoolean("overlay",true)||!android.provider.Settings.canDrawOverlays(this)||getSystemService(KeyguardManager.class).isKeyguardLocked()){overlay.hide();return;}
-  Snapshot s=snapshot();String display=Double.isFinite(s.displayEstimate)?String.format(java.util.Locale.ROOT,"%.0f km",s.displayEstimate):s.fresh&&s.blocks==0?"学习中":"—";
-  try{overlay.show(display,s.reserve);}catch(RuntimeException e){error="悬浮窗显示失败："+e.getMessage();write(error);}
+  try{overlay.show(snapshot());}catch(RuntimeException e){error="悬浮窗显示失败："+e.getMessage();write(error);}
  }
  public void stopSampling(){active=false;++generation;if(runner!=null)runner.close();model.breakContinuity();consumption.breakContinuity();clear();shown=Double.NaN;overlayRequested=false;overlay.hide();status="已停止";write("USER_STOP");stopForeground(true);stopSelf();}
  public void resetHistory(){model.clearHistory();forecast.clear();shown=Double.NaN;saveHistory();write("HISTORY_RESET");}

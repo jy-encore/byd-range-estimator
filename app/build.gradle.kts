@@ -9,8 +9,8 @@ android {
         applicationId = "dev.encore.bydrange"
         minSdk = 26
         targetSdk = 32
-        versionCode = 5
-        versionName = "0.4.1-beta"
+        versionCode = 7
+        versionName = "0.5.0"
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

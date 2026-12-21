@@ -32,6 +32,8 @@ data class RangeUiState(
 data class RangePreferences(
     val host: String = "127.0.0.1", val port: Int = 5555, val reserve: Int = 5,
     val boot: Boolean = true, val overlay: Boolean = true,
-    val theme: String = "dark", val dynamic: Boolean = false, val intervalPoints: Int = 5,
-    val batteryCapacityKwh: Double = 0.0
+    val theme: String = "dark", val palette: String = "blue", val intervalPoints: Int = 5,
+    val batteryCapacityKwh: Double = 0.0,
+    val transparency: Int = 20,
+    val fields: Int = OverlayFields.DEFAULT
 )

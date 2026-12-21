@@ -9,7 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -26,69 +25,74 @@ fun RangeDashboard(
     state: RangeUiState, onStartStop: () -> Unit, onSettings: () -> Unit, onExport: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val config = LocalConfiguration.current
-    val compact = config.screenWidthDp >= 840 && config.screenHeightDp < 800
-    CompositionLocalProvider(LocalCompact provides compact) {
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background, colors.surface.copy(alpha = .65f))))) {
-        AnimatedVisibility(entered, enter = fadeIn(tween(RangeStyle.EntranceMillis)) + slideInVertically(tween(RangeStyle.EntranceMillis)) { it / 24 }) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else RangeStyle.PagePadding), verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else RangeStyle.Gap)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph("route", colors.primary, Modifier.size(30.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("续航估算", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    if (compact) {
-                        TextButton(onClick = onExport) { Text("导出日志") }
-                        FilledTonalButton(onClick = onStartStop) { Text(if (state.active) "停止采样" else "开始采样") }
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    StatusBadge(state)
-                    IconButton(onClick = onSettings) { Glyph("settings", colors.onSurfaceVariant, Modifier.size(24.dp).semantics { contentDescription = "设置" }) }
-                }
-                BoxWithConstraints {
-                    val availableWidth = maxWidth
-                    if (maxWidth >= 840.dp) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
-                            HeroCard(state, Modifier.weight(1.18f).heightIn(min = if (compact) 292.dp else 400.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
-                                BatteryCard(state, Modifier.fillMaxWidth())
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // DiLink supplies different bounds in the wide and narrow panes.
+        val compact = maxHeight < 800.dp || maxWidth < 960.dp
+        val split = maxWidth >= 660.dp
+        val inlineStatus = maxWidth >= 370.dp
+        val actionsInHeader = compact && split
+        CompositionLocalProvider(LocalCompact provides compact) {
+            var entered by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { entered = true }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(colors.background, colors.surface.copy(alpha = .65f))))) {
+                AnimatedVisibility(entered, enter = fadeIn(tween(RangeStyle.EntranceMillis)) + slideInVertically(tween(RangeStyle.EntranceMillis)) { it / 24 }) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else RangeStyle.PagePadding), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else RangeStyle.Gap)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Glyph("route", colors.primary, Modifier.size(30.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text("真实续航估算", style = if (split) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            if (actionsInHeader) {
+                                TextButton(onClick = onExport) { Text("导出日志") }
+                                FilledTonalButton(onClick = onStartStop) { Text(if (state.active) "停止采样" else "开始采样") }
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            if (inlineStatus) StatusBadge(state)
+                            IconButton(onClick = onSettings) { Glyph("settings", colors.onSurfaceVariant, Modifier.size(24.dp).semantics { contentDescription = "设置" }) }
+                        }
+                        if (!inlineStatus) StatusBadge(state)
+                        BoxWithConstraints {
+                            val availableWidth = maxWidth
+                            if (split) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
-                                    MetricCard("本次行程", state.trip, "km", "route", Modifier.weight(1f))
-                                    MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.weight(1f))
+                                    HeroCard(state, Modifier.weight(1.18f).heightIn(min = if (compact) 292.dp else 400.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
+                                        BatteryCard(state, Modifier.fillMaxWidth())
+                                        Row(horizontalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
+                                            MetricCard("本次行程", state.trip, "km", "route", Modifier.weight(1f))
+                                            MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
+                                    HeroCard(state, Modifier.fillMaxWidth())
+                                    BatteryCard(state, Modifier.fillMaxWidth())
+                                    if (availableWidth > 420.dp) Row(horizontalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
+                                        MetricCard("本次行程", state.trip, "km", "route", Modifier.weight(1f))
+                                        MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.weight(1f))
+                                    } else {
+                                        MetricCard("本次行程", state.trip, "km", "route", Modifier.fillMaxWidth())
+                                        MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.fillMaxWidth())
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
-                            HeroCard(state, Modifier.fillMaxWidth())
-                            BatteryCard(state, Modifier.fillMaxWidth())
-                            if (availableWidth > 420.dp) Row(horizontalArrangement = Arrangement.spacedBy(RangeStyle.Gap)) {
-                                MetricCard("本次行程", state.trip, "km", "route", Modifier.weight(1f))
-                                MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.weight(1f))
-                            } else {
-                                MetricCard("本次行程", state.trip, "km", "route", Modifier.fillMaxWidth())
-                                MetricCard("行驶效率", state.efficiency, "km / 1% 电量", "efficiency", Modifier.fillMaxWidth())
+                        LearningCard(state)
+                        if (state.error.isNotBlank()) Text(state.error, color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                        if (!actionsInHeader) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalButton(onClick = onExport, modifier = Modifier.heightIn(min = 52.dp)) {
+                                Glyph("export", colors.onSecondaryContainer, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("导出日志")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Button(onClick = onStartStop, modifier = Modifier.heightIn(min = 52.dp)) {
+                                Text(if (state.active) "停止采样" else "开始采样")
                             }
                         }
-                    }
-                }
-                LearningCard(state)
-                if (state.error.isNotBlank()) Text(state.error, color = colors.error, style = MaterialTheme.typography.bodyMedium)
-                if (!compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(onClick = onExport, modifier = Modifier.heightIn(min = 52.dp)) {
-                        Glyph("export", colors.onSecondaryContainer, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("导出日志")
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Button(onClick = onStartStop, modifier = Modifier.heightIn(min = 52.dp)) {
-                        Text(if (state.active) "停止采样" else "开始采样")
                     }
                 }
             }
         }
     }
-}
-
 }
 @Composable
 private fun StatusBadge(s: RangeUiState) {
@@ -107,7 +111,7 @@ private fun Panel(modifier: Modifier = Modifier, accent: Boolean = false, conten
     Surface(modifier, shape = RoundedCornerShape(RangeStyle.CardRadius), color = c.surface,
         border = BorderStroke(1.dp, c.outlineVariant.copy(alpha = .5f)), shadowElevation = 2.dp) {
         Column(Modifier.background(Brush.linearGradient(listOf(c.primary.copy(alpha = if (accent) .14f else .035f), Color.Transparent)))
-            .padding(if (LocalCompact.current) 18.dp else RangeStyle.CardPadding), verticalArrangement = Arrangement.spacedBy(if (LocalCompact.current) 8.dp else 12.dp), content = content)
+            .padding(if (LocalCompact.current) 14.dp else RangeStyle.CardPadding), verticalArrangement = Arrangement.spacedBy(if (LocalCompact.current) 6.dp else 12.dp), content = content)
     }
 }
 
@@ -133,13 +137,13 @@ private fun HeroCard(s: RangeUiState, modifier: Modifier) = Panel(modifier, true
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("本次行程电耗 · 估算", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+        Text("本次行程电耗 · 估算", modifier = Modifier.weight(1f), style = if (LocalCompact.current) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
-            AnimatedNumber(s.tripConsumption, 1, MaterialTheme.typography.titleLarge, c.onSurface)
+            AnimatedNumber(s.tripConsumption, 1, if (LocalCompact.current) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, c.onSurface)
             Text("kWh/100 km", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
         }
     }
-    Text(if (s.batteryCapacityKwh <= 0) "请在设置中填写电池容量" else "按本次行程已采集路段估算",
+    if (!LocalCompact.current || s.batteryCapacityKwh <= 0) Text(if (s.batteryCapacityKwh <= 0) "请在设置中填写电池容量" else "按本次行程已采集路段估算",
         style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
 }
 
@@ -147,7 +151,7 @@ private fun HeroCard(s: RangeUiState, modifier: Modifier) = Panel(modifier, true
 private fun BatteryCard(s: RangeUiState, modifier: Modifier) = Panel(modifier) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Box(Modifier.size(if (LocalCompact.current) 108.dp else 156.dp).semantics { contentDescription = if (s.soc.isFinite()) "剩余电量 ${s.soc.toInt()}%" else "剩余电量不可用" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (LocalCompact.current) 100.dp else 156.dp).semantics { contentDescription = if (s.soc.isFinite()) "剩余电量 ${s.soc.toInt()}%" else "剩余电量不可用" }, contentAlignment = Alignment.Center) {
             val progress by animateFloatAsState(if (s.soc.isFinite()) (s.soc / 100).toFloat().coerceIn(0f, 1f) else 0f, tween(900), label = "battery")
             val ringColor = if (s.soc.isFinite() && s.soc <= s.reserve) c.error else c.primary
             Canvas(Modifier.fillMaxSize()) {
